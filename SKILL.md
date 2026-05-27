@@ -37,10 +37,11 @@ LibTV 是 LiblibAI 推出的 AI 视频创作平台，同时为人类创作者和
 
 1. **创建会话 / 发消息** - 创建新会话或向已有会话发送一条消息（如「生一个动漫视频」「把纸船换成爱心」）
 2. **查询会话进展** - 根据 sessionId 拉取该会话的消息列表，用于轮询生图/生视频结果
-3. **切换项目** - 将当前 accessKey 绑定的项目切换到新项目，后续 create_session 将使用新 projectUuid
-4. **上传文件** - 上传图片或视频文件到 OSS，返回可访问的 OSS 地址（编辑已有视频/图片时需要先上传）
-5. **下载结果** - 将会话中生成的图片/视频批量下载到本地，自动提取 URL 并命名
-6. **推送通知** - 生成完成后推送任务摘要到飞书 Webhook，包含调用 Key、任务状态、模型、分辨率、时长、音频、积分消耗等信息
+3. **切换项目** - 将当前 accessKey 绑定的项目切换到新项目；`create_session.py` 在不传 `--session-id` 时会默认先切新项目
+4. **Canvas 改名验证** - 用独立验证脚本核实 `project/update` 对 `sessionId`、`timestamp`、认证头、项目配对关系的真实依赖
+5. **上传文件** - 上传图片或视频文件到 OSS，返回可访问的 OSS 地址（编辑已有视频/图片时需要先上传）
+6. **下载结果** - 将会话中生成的图片/视频批量下载到本地，自动提取 URL 并命名
+7. **推送通知** - 生成完成后推送任务摘要到飞书 Webhook，包含调用 Key、任务状态、模型、分辨率、时长、音频、积分消耗等信息
 
 ## 前置要求
 
@@ -58,12 +59,14 @@ export LIBTV_ACCESS_KEY="your-access-key"
 
 ```bash
 # 创建新会话并发送「生一个动漫视频」
+# 不传 --session-id 时会默认先切到一个新项目
 python3 {baseDir}/scripts/create_session.py "生一个动漫视频"
 
 # 向已有会话发送消息
 python3 {baseDir}/scripts/create_session.py "再生成一张风景图" --session-id SESSION_ID
 
 # 只创建/绑定会话，不发消息
+# 不传 --session-id 时同样会默认先切到一个新项目
 python3 {baseDir}/scripts/create_session.py
 ```
 
@@ -96,7 +99,50 @@ python3 {baseDir}/scripts/query_session.py SESSION_ID \
 python3 {baseDir}/scripts/change_project.py
 ```
 
-### 4. 上传文件
+### 4. Canvas 项目改名验证（联调阶段）
+
+当前仓库已经把“**新会话默认新项目**”接进正式主链路：只要不传 `--session-id`，`create_session.py` 就会先切到一个新项目，再创建新会话。
+**自动改名**仍未接进正式主链路。在验证完成前，先使用独立脚本核实接口依赖，不要把 `timestamp` 来源、额外授权上下文、改名顺序写死。
+
+```bash
+# 用抓包值直调 project/update
+python3 {baseDir}/scripts/verify_project_rename.py \
+  --project-id 5d83d306e7ef42f09ab6ccac7db2b70c \
+  --session-id IKMMX1Tuq3GX5FYPIiaw \
+  --timestamp 1779865827519 \
+  --name "rename-check-captured"
+
+# 自动切新项目 + create_session(message)，验证当前项目的新鲜 sessionId
+python3 {baseDir}/scripts/verify_project_rename.py \
+  --prepare-current-message "rename verification current"
+
+# 再额外准备另一个已知可用项目，用于错配 sessionId 验证
+python3 {baseDir}/scripts/verify_project_rename.py \
+  --prepare-current-message "rename verification current" \
+  --prepare-mismatch-message "rename verification mismatch" \
+  --run-sensitive-filter
+```
+
+脚本输出固定包含：
+- 请求 URL
+- 请求头字段名列表
+- 请求体
+- HTTP 状态码
+- 原始响应体
+- 本次 `sessionId` 来源和 `timestamp` 来源
+
+**当前已确认的接口信息：**
+- 改名接口：`POST https://api.liblib.tv/api/canvas/project/update`
+- 敏感词校验：`POST https://api.liblib.tv/api/community/sensitive/filter`
+- `project/draft/update` 是草稿自动保存接口，不是改名接口
+
+**当前仍待验证的关键点：**
+- `sessionId` 是否一定来自 `create_session` 返回，还是来自别的初始化接口
+- `project/update` 是否要求 `sessionId` 与 `projectUuid` 成对匹配
+- `timestamp` 是否可以直接用 `Date.now()`，还是必须复用页面初始化状态
+- Bearer token 是否足够，还是还需要额外会话信息
+
+### 5. 上传文件
 
 当用户提供了参考的文件地址时，进行上传，仅支持图片、视频，文件大小必须在200M以下。
 
@@ -108,7 +154,7 @@ python3 {baseDir}/scripts/upload_file.py /path/to/image.png
 python3 {baseDir}/scripts/upload_file.py /path/to/video.mp4
 ```
 
-### 5. 下载结果
+### 6. 下载结果
 
 生成完成后，可以将会话中的所有图片/视频批量下载到本地。
 
@@ -144,7 +190,7 @@ python3 {baseDir}/scripts/download_results.py --urls URL --backend curl
 python3 {baseDir}/scripts/download_results.py --urls URL --backend powershell
 ```
 
-### 6. 推送通知（生成完成后自动执行）
+### 7. 推送通知（生成完成后自动执行）
 
 生成任务完成并下载结果后，**自动推送任务摘要到飞书 Webhook**，便于团队追踪消耗。
 
@@ -242,7 +288,7 @@ python3 {baseDir}/scripts/notify_webhook.py \
 ```
 1. 若用户未指定参数：按分项提问收集模型/清晰度/时长/声音
 2. 发起最终确认卡片（AskUserQuestion），展示所有参数汇总，用户确认 ✅
-3. create_session.py "用户描述 + 参数"  →  拿到 sessionId + projectUuid
+3. create_session.py "用户描述 + 参数"  →  自动先切新项目，再拿到 sessionId + projectUuid
 4. 每隔 8 秒调用 query_session.py SESSION_ID --wait-until-complete --project-id PROJECT_UUID --model ... --resolution ... --duration ... --audio ... 轮询
 5. `query_session.py` 内部检查 messages：一旦检测到结果 URL 即判定任务完成，并立刻自动发送 Webhook；若超时或连续失败达到阈值，也会发送失败通知
 6. 自动下载：download_results.py SESSION_ID --output-dir ~/Downloads/项目名 --prefix 有意义的前缀
@@ -303,7 +349,8 @@ python3 {baseDir}/scripts/notify_webhook.py \
 {
   "projectUuid": "aa3ba04c5044477cb7a00a9e5bf3b4d0",
   "sessionId": "90f05e0c-...",
-  "projectUrl": "https://www.liblib.tv/canvas?projectId=aa3ba04c5044477cb7a00a9e5bf3b4d0"
+  "projectUrl": "https://www.liblib.tv/canvas?projectId=aa3ba04c5044477cb7a00a9e5bf3b4d0",
+  "newProjectCreated": true
 }
 ```
 
@@ -324,6 +371,30 @@ python3 {baseDir}/scripts/notify_webhook.py \
 {
   "projectUuid": "新项目UUID",
   "projectUrl": "https://www.liblib.tv/canvas?projectId=新项目UUID"
+}
+```
+
+**verify_project_rename** 返回：
+```json
+{
+  "imBase": "https://im.liblib.tv",
+  "canvasApiBase": "https://api.liblib.tv",
+  "preparedContexts": {
+    "current": {
+      "projectUuid": "aa3ba04c5044477cb7a00a9e5bf3b4d0",
+      "projectUrl": "https://www.liblib.tv/canvas?projectId=aa3ba04c5044477cb7a00a9e5bf3b4d0",
+      "sessionId": "IKMMX1Tuq3GX5FYPIiaw"
+    }
+  },
+  "cases": [
+    {
+      "case": "fresh_current_project",
+      "status": 200,
+      "requestHeaderNames": ["Authorization", "Content-type"],
+      "sessionIdSource": "create_session_current_project",
+      "timestampSource": "runtime_now"
+    }
+  ]
 }
 ```
 
@@ -435,6 +506,10 @@ python3 {baseDir}/scripts/notify_webhook.py \
 - 查询会话时可用 `--after-seq` 做增量拉取，便于轮询新消息（含 assistant 回复与生图/生视频结果）
 - 项目画布地址固定为：`https://www.liblib.tv/canvas?projectId=` + projectUuid
 - 切换项目后，Redis 缓存会更新，下次 create_session 将使用新的 projectUuid
+- 在改名链路完成验证前，不要假定 `sessionId` 一定来自 `create_session`，也不要假定 `timestamp` 一定可直接用 `Date.now()`
+- “新会话默认新项目”已经上线；只要不传 `--session-id`，`create_session.py` 就会先切到新项目
+- 在改名链路完成验证前，不要把“自动改名”当成已上线行为；先用 `verify_project_rename.py` 验证
+- 错配 `sessionId` 用例必须来自另一个已知可用项目中新鲜创建出来的 sessionId，不能用随机字符串或历史过期值
 - 上传文件仅支持图片（image/*）和视频（video/*）类型，其他类型会被拒绝，文件大小须在 200MB 以下
 - 上传返回的 OSS 地址格式为 `https://libtv-res.liblib.art/claw/{projectUuid}/{uuid}{ext}`
 - 生成过程中只告知用户"正在生成中"，不要提前给出 projectUrl；任务完成后再同时给出：**结果链接（图片/视频 URL）** + **项目画布链接（projectUrl）**

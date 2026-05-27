@@ -7,7 +7,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import create_session, build_project_url
+from _common import change_project, create_session, build_project_url
 
 
 def main():
@@ -20,12 +20,14 @@ def main():
 
 示例:
   # 创建新会话并发送「生一个动漫视频」
+  # 不传 --session-id 时会先切到一个新项目，避免继续落在旧画布
   python3 create_session.py "生一个动漫视频"
 
   # 向已有会话发送消息
   python3 create_session.py "再生成一张风景图" --session-id 90f05e0c-5d08-4148-be40-e30fc7c7bedf
 
   # 只创建/绑定会话，不发消息
+  # 不传 --session-id 时同样会先切到一个新项目
   python3 create_session.py
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -39,12 +41,17 @@ def main():
     parser.add_argument(
         "--session-id",
         default="",
-        help="已有会话 ID，不传则创建新会话或返回已有默认会话",
+        help="已有会话 ID；传入则继续在原会话中发送，不传则先切到新项目再创建新会话",
     )
     args = parser.parse_args()
 
+    switched_project_uuid = ""
+    if not args.session_id:
+        switched = change_project()
+        switched_project_uuid = switched.get("projectUuid", "")
+
     data = create_session(session_id=args.session_id or "", message=args.message or "")
-    project_uuid = data.get("projectUuid", "")
+    project_uuid = data.get("projectUuid", "") or switched_project_uuid
     session_id = data.get("sessionId", "")
 
     if not session_id:
@@ -57,6 +64,8 @@ def main():
         "sessionId": session_id,
         "projectUrl": project_url,
     }
+    if not args.session_id:
+        out["newProjectCreated"] = True
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
